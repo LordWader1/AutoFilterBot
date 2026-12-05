@@ -1,13 +1,23 @@
-from pyrogram import Client
+from pyrogram import Client, filters
 from pyrogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 import config
 from database import queries_col, files_col, delete_file
 from search import search_files_db, format_size
+from fsub import require_subscription, recheck_subscription
 import math
 
-@Client.on_callback_query()
+# Admin panel callbacks ("adm#...") are handled in handlers/panel.py
+@Client.on_callback_query(~filters.regex(r"^adm#"))
 async def callback_handlers(client: Client, query: CallbackQuery):
     data = query.data
+
+    if data == "fsubchk":
+        return await recheck_subscription(client, query)
+
+    # Force subscribe also applies to file requests and pagination
+    if data.startswith(("get#", "next#", "prev#")):
+        if not await require_subscription(client, query.from_user.id):
+            return await query.answer("🔒 Join the required channel(s) first.", show_alert=True)
     
     if data.startswith("get#"):
         message_id = int(data.split("#")[1])
