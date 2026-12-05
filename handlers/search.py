@@ -5,11 +5,26 @@ import uuid
 import datetime
 from database import queries_col, add_user
 from search import search_files_db, format_size
+from fsub import require_subscription, is_awaiting_channel, handle_channel_input
 import math
 
-@Client.on_message(filters.private & filters.text & ~filters.command(["start", "help", "stats", "index", "reindex", "broadcast"]))
+BOT_COMMANDS = [
+    "start", "help", "stats", "index", "reindex", "broadcast",
+    "panel", "admin", "fsub", "addfsub", "delfsub", "cancel",
+]
+
+@Client.on_message(filters.private & filters.text & ~filters.command(BOT_COMMANDS))
 async def handle_search(client: Client, message: Message):
+    # Admin is typing a channel while using the panel
+    if is_awaiting_channel(message.from_user.id):
+        return await handle_channel_input(client, message)
+
     await add_user(message.from_user.id)
+
+    # Force subscribe: users must join the configured channel(s) before searching
+    if not await require_subscription(client, message.from_user.id):
+        return
+
     query = message.text.strip()
     
     if len(query) < 2:
