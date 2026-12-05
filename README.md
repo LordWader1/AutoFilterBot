@@ -99,7 +99,6 @@ Create a `.env` file locally, or add these values as Heroku Config Vars.
 | `BOT_NAME` | No | Bot display name; defaults to `Auto Filter Bot` |
 | `RESULTS_PER_PAGE` | No | Number of results per page; defaults to 10 and is capped at 10 |
 | `LOG_LEVEL` | No | Logging level; defaults to `INFO` |
-|`FORCE_SUB_CHANNEL`  | No |  "-1001234567890"
 
 > **No `SESSION_STRING` required.** This project runs using the Telegram bot account. Add the bot to the source channel as an administrator and grant it permission to access channel posts.
 
@@ -112,7 +111,6 @@ BOT_TOKEN=123456:your_bot_token
 ADMIN_ID=123456789
 DATABASE_URL=mongodb+srv://username:password@cluster.example.mongodb.net/?retryWrites=true&w=majority
 CHANNEL_ID=-1001234567890
-FORCE_SUB_CHANNEL =-1001234567890
 BOT_NAME=Auto Filter Bot
 RESULTS_PER_PAGE=10
 LOG_LEVEL=INFO
@@ -187,6 +185,18 @@ This is a **bot-token-only** implementation.
 - **Older channel history:** The Telegram Bot API does not provide a general method for a bot to enumerate every old message in a channel. Therefore, simply adding the bot does not automatically populate MongoDB with all historical files.
 - **Existing library migration:** If you need old files searchable, use a separate authorized import/reposting workflow to populate the MongoDB index. Do not assume `/index` can scan the entire channel history in bot-only mode.
 
+## 📢 Force subscribe
+
+Users must join the configured channel(s) before they can search or request files.
+
+Manage it from the bot, no redeploy needed:
+
+1. Add the bot as an **admin** in the channel (for private channels, give it *Invite Users via Link*).
+2. Send `/panel`, then tap **📢 Force Subscribe → ➕ Add channel**, or use `/addfsub @channelname`.
+3. Use **🔍 Check access** to confirm the bot can read each channel.
+
+Channels are stored in MongoDB (`fsub_channels`). Admins bypass the check.
+
 ## 🤖 Bot commands
 
 ### User commands
@@ -203,6 +213,11 @@ This is a **bot-token-only** implementation.
 
 | Command | Description |
 |---|---|
+| `/panel` | Open the admin control panel (buttons) |
+| `/fsub` | Show force-subscribe channels |
+| `/addfsub <@username or -100ID>` | Add a force-subscribe channel |
+| `/delfsub <@username or -100ID>` | Remove a force-subscribe channel |
+| `/cancel` | Cancel a pending channel-add step |
 | `/stats` | Show registered users and indexed file counts |
 | `/users` | Show registered user count |
 | `/index` | Explain current indexing mode |
@@ -219,6 +234,7 @@ autofilter-bot/
 ├── bot.py
 ├── config.py
 ├── database.py
+├── fsub.py
 ├── indexer.py
 ├── search.py
 ├── handlers/
@@ -226,7 +242,8 @@ autofilter-bot/
 │   ├── start.py
 │   ├── search.py
 │   ├── callbacks.py
-│   └── admin.py
+│   ├── admin.py
+│   └── panel.py
 ├── requirements.txt
 ├── Procfile
 ├── runtime.txt
