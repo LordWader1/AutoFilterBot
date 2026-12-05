@@ -7,6 +7,7 @@ db = client['autofilter_bot']
 files_col = db['files']
 users_col = db['users']
 queries_col = db['queries']
+fsub_col = db['fsub_channels']
 
 async def init_db():
     await files_col.create_index([('file_name', 1)])
@@ -54,3 +55,12 @@ async def save_file(message):
 
 async def delete_file(message_id):
     await files_col.delete_one({'message_id': message_id})
+
+async def get_fsub_channels():
+    return await fsub_col.find({}).to_list(length=None)
+
+async def save_fsub_channel(doc):
+    await fsub_col.update_one({'_id': doc['chat_id']}, {'$set': doc}, upsert=True)
+
+async def delete_fsub_channel(chat_id):
+    await fsub_col.delete_one({'_id': chat_id})
