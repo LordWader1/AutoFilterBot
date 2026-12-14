@@ -5,15 +5,28 @@
 
 <br/>
 
+<!-- Tech Stack Badges -->
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Telegram](https://img.shields.io/badge/Telegram-Bot%20API-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://telegram.org/)
 [![MongoDB](https://img.shields.io/badge/MongoDB-Text%20Index-47A248?style=for-the-badge&logo=mongodb&logoColor=white)](https://www.mongodb.com/)
 [![Heroku](https://img.shields.io/badge/Deploy-Heroku-430098?style=for-the-badge&logo=heroku&logoColor=white)](https://www.heroku.com/)
 
+<!-- Dynamic GitHub Repo Stats Badges -->
+[![GitHub Stars](https://img.shields.io/github/stars/LordWader1/AutoFilterBot?style=for-the-badge&logo=github&color=F59E0B)](https://github.com/LordWader1/AutoFilterBot/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/LordWader1/AutoFilterBot?style=for-the-badge&logo=github&color=3B82F6)](https://github.com/LordWader1/AutoFilterBot/network/members)
+[![GitHub Issues](https://img.shields.io/github/issues/LordWader1/AutoFilterBot?style=for-the-badge&logo=github&color=EF4444)](https://github.com/LordWader1/AutoFilterBot/issues)
+[![GitHub License](https://img.shields.io/github/license/LordWader1/AutoFilterBot?style=for-the-badge&color=10B981)](https://github.com/LordWader1/AutoFilterBot/blob/main/LICENSE)
+
 <p>
   <strong>A scalable Telegram file discovery bot built for massive libraries (8.5L+ files) and high user concurrency.</strong><br/>
   Powered by MongoDB text indexing, in-memory LRU/singleflight caching, resilient multi-fallback delivery, and auto-cleaning search panels.
 </p>
+
+<a href="https://heroku.com/deploy?template=https://github.com/LordWader1/AutoFilterBot">
+  <img src="https://www.herokucdn.com/deploy/button.svg" alt="Deploy to Heroku" height="40" />
+</a>
+
+<br/><br/>
 
 <p>
   <a href="#-overview">Overview</a> •
@@ -190,6 +203,17 @@ LOG_LEVEL=INFO
 ## ☁️ Deploy to Heroku
 
 This repository runs as a continuous `worker` dyno (`Procfile`: `worker: python bot.py`).
+
+### Option A: One-Click Deploy to Heroku
+Click the button below to deploy directly (make sure `app.json` is in the repository root and enable the `worker` dyno under **Resources** after deploying):
+
+<p align="left">
+  <a href="https://heroku.com/deploy?template=https://github.com/LordWader1/AutoFilterBot">
+    <img src="https://www.herokucdn.com/deploy/button.svg" alt="Deploy to Heroku" />
+  </a>
+</p>
+
+### Option B: Deploy via Heroku CLI
 
 #### 1. Create the Heroku App
 ```bash
