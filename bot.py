@@ -5,6 +5,7 @@ from pyrogram import Client, idle
 
 import config
 from database import close_db, init_db
+from search import stop_panel_cleanup
 
 log_level = getattr(logging, config.LOG_LEVEL, logging.INFO)
 logging.basicConfig(
@@ -112,6 +113,7 @@ async def main() -> None:
 
         await idle()
     finally:
+        await stop_panel_cleanup()
         if user_app is not None:
             try:
                 await user_app.stop()
