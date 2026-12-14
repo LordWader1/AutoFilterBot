@@ -1,15 +1,28 @@
 <div align="center">
 
-# ⚡ AutoFilter Bot
+<!-- Header Banner (SVG with built-in CSS gradient & animation) -->
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0F172A,50:1E3A8A,100:26A5E4&height=210&section=header&text=AutoFilter%20Bot&fontSize=52&fontColor=ffffff&fontAlignY=38&desc=Search%20your%20Telegram%20channel.%20Find%20a%20match.%20Get%20the%20file.&descAlignY=62&descSize=16&animation=fadeIn" width="100%" alt="AutoFilter Bot Banner" />
 
-### Search your Telegram file channel. Find a match. Get the file.
+<br/>
 
-A Telegram-powered file discovery bot with keyword search, paginated results, MongoDB indexing, and one-tap file delivery.
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![Telegram](https://img.shields.io/badge/Telegram-Bot%20API-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://telegram.org/)
+[![MongoDB](https://img.shields.io/badge/MongoDB-Text%20Index-47A248?style=for-the-badge&logo=mongodb&logoColor=white)](https://www.mongodb.com/)
+[![Heroku](https://img.shields.io/badge/Deploy-Heroku-430098?style=for-the-badge&logo=heroku&logoColor=white)](https://www.heroku.com/)
 
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Telegram](https://img.shields.io/badge/Telegram-Bot-26A5E4?logo=telegram&logoColor=white)](https://telegram.org/)
-[![MongoDB](https://img.shields.io/badge/Database-MongoDB-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com/)
-[![Deployment](https://img.shields.io/badge/Deploy-Heroku-430098?logo=heroku&logoColor=white)](https://www.heroku.com/)
+<p>
+  <strong>A scalable Telegram file discovery bot built for massive libraries (8.5L+ files) and high user concurrency.</strong><br/>
+  Powered by MongoDB text indexing, in-memory LRU/singleflight caching, resilient multi-fallback delivery, and auto-cleaning search panels.
+</p>
+
+<p>
+  <a href="#-overview">Overview</a> •
+  <a href="#-key-features">Features</a> •
+  <a href="#-configuration">Configuration</a> •
+  <a href="#%EF%B8%8F-deploy-to-heroku">Deploy</a> •
+  <a href="#-bot-commands">Commands</a> •
+  <a href="#-troubleshooting">Troubleshooting</a>
+</p>
 
 </div>
 
@@ -17,92 +30,139 @@ A Telegram-powered file discovery bot with keyword search, paginated results, Mo
 
 ## ✨ Overview
 
-**AutoFilter Bot** turns a Telegram channel into a searchable file library. Users send a movie title, series name, document name, or keyword. The bot searches its MongoDB index, displays matching channel posts, and copies the selected post into the user's private chat.
+**AutoFilter Bot** turns any Telegram channel into a fast, searchable file library. Users send a movie title, series name, document name, or keyword; the bot queries its MongoDB index, serves paginated results from memory, delivers the chosen file directly in private chat, and automatically removes expired search panels while keeping every delivered file intact.
 
-### How it works
+### ⚡ Request Lifecycle
 
-```text
-User sends a keyword
-        │
-        ▼
-AutoFilter Bot receives the query
-        │
-        ▼
-MongoDB searches indexed channel posts
-        │
-        ▼
-Bot displays matching files with page buttons
-        │
-        ▼
-User selects a result
-        │
-        ▼
-Bot copies the source-channel message to the user
+```mermaid
+flowchart TD
+    A["💬 User sends a keyword"] --> B["🛡️ Rate-Limit & Force-Sub Cache Check"]
+    B --> C{"⚡ In-Memory LRU / Singleflight Cache"}
+    C -->|Cache Hit| E["📄 Paginated Inline Results"]
+    C -->|Cache Miss| D["🍃 MongoDB $text Search<br/>(with guarded regex fallback)"]
+    D --> E
+    E --> F["👆 User taps a file"]
+    F --> G["📦 Resilient Delivery Pipeline<br/>1. send_cached_media (file_id)<br/>2. Pyrogram copy_message<br/>3. Bot API copyMessage"]
+    G --> H["🧹 Auto-Delete Search Panel after SEARCH_PANEL_TTL<br/>(Delivered files remain in chat)"]
 ```
 
-## 🚀 Features
+---
 
-| Feature | Description |
-|---|---|
-| Keyword search | Search file names and captions |
-| Case-insensitive matching | Uppercase and lowercase searches work |
-| Multi-word search | Matches records containing all query words |
-| Paginated results | Browse up to 10 results per page |
-| Direct file delivery | Copies the selected channel message |
-| Automatic indexing | Indexes supported new channel posts while the bot is running |
-| MongoDB persistence | Keeps the search index across dyno restarts |
-| Admin commands | Statistics, broadcast, indexing status and cache cleanup |
-| Bot-token-only setup | No Pyrogram user session string is needed |
+## 🚀 Key Features
 
-## 🧭 User experience
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🔍 High-Scale Search</h3>
+      MongoDB <code>$text</code> search across <code>file_name</code> and <code>caption</code> (built in the background without blocking startup) with a concurrency-limited escaped regex fallback.
+    </td>
+    <td width="50%" valign="top">
+      <h3>⚡ Caching & Singleflight</h3>
+      Bounded LRU/TTL search cache and singleflight deduplication ensure concurrent identical queries share a single database lookup.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>📑 Zero-Latency Pagination</h3>
+      <kbd>⬅️ Prev</kbd> and <kbd>Next ➡️</kbd> buttons read directly from the in-memory session cache with zero repeated database scans.
+    </td>
+    <td width="50%" valign="top">
+      <h3>📦 Resilient File Delivery</h3>
+      Tries <code>send_cached_media</code> via <code>file_id</code> first, then falls back to Pyrogram <code>copy_message</code> and Bot API <code>copyMessage</code>—surviving Heroku dyno restarts and <code>.session</code> wipes.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🧹 Auto-Clean Search Panels</h3>
+      Automatically deletes search result panels and expires sessions after <code>SEARCH_PANEL_TTL</code> (default <code>5 min</code>, refreshed on pagination) while preserving delivered files.
+    </td>
+    <td width="50%" valign="top">
+      <h3>🛡️ Flood & Load Protection</h3>
+      Per-user cooldowns, MongoDB query timeouts (<code>max_time_ms</code>), <code>FloodWait</code> retries, and bounded concurrency semaphores keep the bot responsive under load.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>📢 Cached Force-Subscribe</h3>
+      Runtime-managed force-subscribe channels with cached channel and membership checks—no redeploy required.
+    </td>
+    <td width="50%" valign="top">
+      <h3>🛠️ Auto-Indexing & Admin Suite</h3>
+      Live indexing of new uploads, inline admin control panel, O(1) estimated stats, <code>/clearcache</code>, guarded <code>/reindex</code>, and batched <code>/broadcast</code>.
+    </td>
+  </tr>
+</table>
 
-1. Open the bot and send `/start`.
-2. Send a search term, for example `Avengers Endgame`.
-3. Browse the matching results.
-4. Tap the file you want.
-5. The bot sends a copy of the selected channel post to your private chat.
+---
 
-## 🗂️ Supported media
+## 🧭 User Experience & Supported Media
 
-The indexer is designed for common Telegram media types:
+<table>
+  <tr>
+    <td width="58%" valign="top">
+      <h4>How Users Interact</h4>
+      <ol>
+        <li>Open the bot and send <kbd>/start</kbd>.</li>
+        <li>Send any search term (e.g., <code>Avengers Endgame</code>).</li>
+        <li>Browse results using <kbd>⬅️ Prev</kbd> / <kbd>Next ➡️</kbd>.</li>
+        <li>Tap a file to receive it immediately in private chat.</li>
+        <li>After <code>SEARCH_PANEL_TTL</code> (default 5 min), the search panel auto-cleans while received files stay.</li>
+      </ol>
+    </td>
+    <td width="42%" valign="top">
+      <h4>Supported Media Types</h4>
+      Indexed by <code>auto_indexer</code> and <code>save_file</code>:
+      <ul>
+        <li>📄 Documents & Archives (<code>document</code>)</li>
+        <li>🎬 Videos (<code>video</code>)</li>
+        <li>🎵 Audio Files (<code>audio</code>)</li>
+        <li>🎞️ Animations / GIFs (<code>animation</code>)</li>
+        <li>🖼️ Photos (<code>photo</code>)</li>
+      </ul>
+      <sub>Delivery depends on valid <code>file_id</code>s or channel message availability.</sub>
+    </td>
+  </tr>
+</table>
 
-- Documents and archives
-- Videos and video notes
-- Audio and voice messages
-- Photos
-- Animations
-- Stickers
-
-Actual delivery depends on Telegram access, message availability, and source-channel restrictions.
+---
 
 ## ⚙️ Requirements
 
-- Python 3.11+
-- Telegram bot token from [@BotFather](https://t.me/BotFather)
-- Telegram API ID and API hash from [my.telegram.org](https://my.telegram.org)
-- MongoDB database, such as MongoDB Atlas
-- A Telegram channel where you have permission to manage the bot
-- Heroku account if deploying to Heroku
+- **Python 3.11+** (`runtime.txt` targets `python-3.11.6`)
+- **Telegram Bot Token** from [@BotFather](https://t.me/BotFather)
+- **Telegram API ID & Hash** from [my.telegram.org](https://my.telegram.org)
+- **MongoDB Database** (e.g., [MongoDB Atlas](https://www.mongodb.com/atlas))
+- **Source Telegram Channel** where the bot is an administrator
+- **Heroku Account** (if deploying to Heroku)
+
+---
 
 ## 🔐 Configuration
 
-Create a `.env` file locally, or add these values as Heroku Config Vars.
+Create a local `.env` file or configure these as **Heroku Config Vars**.
 
-| Variable | Required | Description |
-|---|---:|---|
-| `API_ID` | Yes | Telegram API application ID |
-| `API_HASH` | Yes | Telegram API application hash |
-| `BOT_TOKEN` | Yes | Token generated by BotFather |
-| `ADMIN_ID` | Yes | Numeric Telegram user ID of the bot administrator |
-| `DATABASE_URL` | Yes | MongoDB connection URI |
-| `CHANNEL_ID` | Yes | Source channel ID, commonly beginning with `-100` |
-| `BOT_NAME` | No | Bot display name; defaults to `Auto Filter Bot` |
-| `RESULTS_PER_PAGE` | No | Number of results per page; defaults to 10 and is capped at 10 |
-| `LOG_LEVEL` | No | Logging level; defaults to `INFO` |
+| Variable | Status | Default | Description |
+|---|:---:|:---:|---|
+| `API_ID` | `Required` | — | Telegram API application ID |
+| `API_HASH` | `Required` | — | Telegram API application hash |
+| `BOT_TOKEN` | `Required` | — | Bot token from BotFather |
+| `ADMIN_ID` | `Required` | — | Numeric Telegram user ID of the bot administrator |
+| `DATABASE_URL` | `Required` | — | MongoDB connection URI |
+| `CHANNEL_ID` | `Required` | — | Source channel ID (typically starts with `-100`) |
+| `SESSION_STRING` | `Optional` | — | Pyrogram user session string (only needed for `/index` and `/reindex` on historical posts) |
+| `BOT_NAME` | `Optional` | `Auto Filter Bot` | Display name of the bot |
+| `RESULTS_PER_PAGE` | `Optional` | `10` | Results shown per page (clamped `1`–`10`) |
+| `MAX_SEARCH_RESULTS` | `Optional` | `200` | Max results fetched/cached per search (clamped `20`–`500`) |
+| `SEARCH_TIMEOUT_MS` | `Optional` | `5000` | MongoDB query timeout in ms (clamped `1000`–`30000`) |
+| `SEARCH_PANEL_TTL` | `Optional` | `300` | Seconds before auto-deleting search panels/sessions (`0` disables) |
+| `WORKERS` | `Optional` | `16` | Pyrogram worker count (clamped `4`–`32`) |
+| `LOG_LEVEL` | `Optional` | `INFO` | Logging verbosity level |
 
-> **No `SESSION_STRING` required.** This project runs using the Telegram bot account. Add the bot to the source channel as an administrator and grant it permission to access channel posts.
+> [!TIP]
+> **No `SESSION_STRING` is required for normal operation.** The bot runs entirely on `BOT_TOKEN`—just add it as an administrator in your source channel so it can index new posts and copy messages.
 
-### Example `.env`
+<details>
+<summary><strong>📄 Click to view example <code>.env</code> template</strong></summary>
 
 ```env
 API_ID=123456
@@ -113,182 +173,158 @@ DATABASE_URL=mongodb+srv://username:password@cluster.example.mongodb.net/?retryW
 CHANNEL_ID=-1001234567890
 BOT_NAME=Auto Filter Bot
 RESULTS_PER_PAGE=10
+MAX_SEARCH_RESULTS=200
+SEARCH_TIMEOUT_MS=5000
+SEARCH_PANEL_TTL=300
+WORKERS=16
 LOG_LEVEL=INFO
 ```
 
-Never commit `.env`, credentials, or database passwords to Git.
+</details>
+
+> [!CAUTION]
+> Never commit `.env`, `.session` files, credentials, or database passwords to Git.
+
+---
 
 ## ☁️ Deploy to Heroku
 
-This repository uses a worker process for the continuously running Telegram bot.
+This repository runs as a continuous `worker` dyno (`Procfile`: `worker: python bot.py`).
 
-### 1. Create the Heroku app
-
-Create an app in the Heroku Dashboard, or use the CLI:
-
+#### 1. Create the Heroku App
 ```bash
 heroku login
 heroku create YOUR-APP-NAME
 ```
 
-### 2. Add Config Vars
+#### 2. Add Config Vars
+Navigate to **Heroku Dashboard → Your App → Settings → Config Vars** and add all required variables (`API_ID`, `API_HASH`, `BOT_TOKEN`, `ADMIN_ID`, `DATABASE_URL`, `CHANNEL_ID`) plus any optional tuning variables like `SEARCH_PANEL_TTL`.
 
-In **Heroku Dashboard → Your App → Settings → Config Vars**, add all required variables from the configuration table. Do not add `SESSION_STRING`.
-
-### 3. Connect and deploy
-
-If the repository is already connected to your local Git checkout:
-
+#### 3. Push & Deploy
 ```bash
 heroku git:remote -a YOUR-APP-NAME
 git add .
-git commit -m "Configure AutoFilter Bot"
+git commit -m "Update AutoFilter Bot"
 git push heroku main
 ```
+<sub>Using <code>master</code> instead? Run <code>git push heroku master</code>.</sub>
 
-If your deployment branch is `master`, push that branch instead:
-
-```bash
-git push heroku master
-```
-
-### 4. Enable the worker
-
+#### 4. Enable Worker & Tail Logs
 ```bash
 heroku ps:scale worker=1 -a YOUR-APP-NAME
-```
-
-### 5. View logs
-
-```bash
 heroku logs --tail -a YOUR-APP-NAME
 ```
+<sub>Run only <strong>one</strong> worker instance per bot token.</sub>
 
-Use one worker instance for a single bot token unless you have intentionally configured a multi-instance architecture.
+---
 
-## 🛡️ Telegram channel setup
+## 🛡️ Channel Setup, Indexing & Force Subscribe
 
-1. Open your source Telegram channel.
-2. Add your bot as an administrator.
-3. Grant the permissions needed for the bot to access channel posts.
-4. Set the correct `CHANNEL_ID` in your environment.
-5. Post a new test file after the bot is running.
-6. Search for that file name in the bot.
+### Source Channel Setup
+1. Open your source Telegram channel and add the bot as an **Administrator** (with permissions to read/post messages).
+2. Set `CHANNEL_ID` in your environment variables.
+3. Post a test file while the bot is running and search for it in private chat.
 
-The bot must be able to access the original channel message to copy it to a user. Protected content, deleted messages, or Telegram restrictions may prevent copying.
+> [!NOTE]
+> **Existing vs. New Files & Large Databases (8.5L+ files):**
+> - **New uploads** are auto-indexed in MongoDB while the bot is running.
+> - **Older channel history** cannot be scanned in bot-only mode due to Telegram Bot API limits. Either import your existing MongoDB collection (`autofilter_bot.files`) or provide `SESSION_STRING` to run `/index`.
+> - **Zero-downtime indexing:** On startup, the bot checks for `file_name_caption_text`. If missing or using a legacy `caption`-only index, it builds the updated index in the background without blocking startup and serves queries via the guarded regex fallback until ready.
 
-## 🗃️ Important: Existing channel files vs. new uploads
+### 📢 Force Subscribe
+Users must join configured channel(s) before searching, paging, or downloading (admins bypass this check). Manage channels live without redeploying:
+1. Add the bot as an **Admin** in the target channel (enable *Invite Users via Link* for private channels).
+2. Send <kbd>/panel</kbd> → **📢 Force Subscribe** → **➕ Add channel**, or run `/addfsub @channelname`.
+3. Tap **🔍 Check access** to verify permissions.
 
-This is a **bot-token-only** implementation.
+---
 
-- **New channel posts:** The bot can index supported new posts that it receives while running, provided it has the required channel access.
-- **Older channel history:** The Telegram Bot API does not provide a general method for a bot to enumerate every old message in a channel. Therefore, simply adding the bot does not automatically populate MongoDB with all historical files.
-- **Existing library migration:** If you need old files searchable, use a separate authorized import/reposting workflow to populate the MongoDB index. Do not assume `/index` can scan the entire channel history in bot-only mode.
+## 🤖 Bot Commands
 
-## 📢 Force subscribe
-
-Users must join the configured channel(s) before they can search or request files.
-
-Manage it from the bot, no redeploy needed:
-
-1. Add the bot as an **admin** in the channel (for private channels, give it *Invite Users via Link*).
-2. Send `/panel`, then tap **📢 Force Subscribe → ➕ Add channel**, or use `/addfsub @channelname`.
-3. Use **🔍 Check access** to confirm the bot can read each channel.
-
-Channels are stored in MongoDB (`fsub_channels`). Admins bypass the check.
-
-## 🤖 Bot commands
-
-### User commands
-
-| Command / action | Description |
+### 👤 User Commands
+| Command / Action | Description |
 |---|---|
-| `/start` | Start the bot and show instructions |
+| `/start` | Start the bot and display welcome instructions |
 | `/help` | Show usage help |
-| Send any keyword | Search indexed files |
-| Tap a result | Receive a copy of the selected message |
-| Next / Previous | Navigate search result pages |
+| *Send any keyword* | Search indexed files |
+| *Tap a result* | Deliver the selected file to private chat |
+| <kbd>⬅️ Prev</kbd> / <kbd>Next ➡️</kbd> | Browse pages (refreshes the panel auto-delete timer) |
 
-### Admin commands
-
+### 👑 Admin Commands <sub>(Restricted to <code>ADMIN_ID</code>)</sub>
 | Command | Description |
 |---|---|
-| `/panel` | Open the admin control panel (buttons) |
-| `/fsub` | Show force-subscribe channels |
-| `/addfsub <@username or -100ID>` | Add a force-subscribe channel |
-| `/delfsub <@username or -100ID>` | Remove a force-subscribe channel |
-| `/cancel` | Cancel a pending channel-add step |
-| `/stats` | Show registered users and indexed file counts |
-| `/users` | Show registered user count |
-| `/index` | Explain current indexing mode |
-| `/reindex` | Explain historical indexing limitation in bot-only mode |
-| `/clearcache` | Clear temporary search sessions |
-| Reply to a message with `/broadcast` | Broadcast the replied-to message to registered users |
+| `/panel` or `/admin` | Open the interactive admin control panel |
+| `/fsub` | List configured force-subscribe channels |
+| `/addfsub <@username \| -100ID>` | Add a force-subscribe channel |
+| `/delfsub <@username \| -100ID>` | Remove a force-subscribe channel |
+| `/cancel` | Cancel a pending channel-add prompt |
+| `/stats` | Show O(1) estimated user/file counts and active search engine mode |
+| `/users` | Show estimated registered user count |
+| `/clearcache` | Flush in-memory search caches and stored query sessions |
+| `/index` | Index historical channel posts (requires `SESSION_STRING`) |
+| `/reindex confirm` | Drop and re-index channel history (requires `SESSION_STRING` + `confirm`) |
+| `/broadcast` *(reply to message)* | Broadcast the replied message to registered users in batches |
 
-Admin commands are restricted to the configured `ADMIN_ID`.
+---
 
-## 🧰 Project structure
+## 🧰 Project Structure
+
+<details>
+<summary><strong>📁 Click to expand repository tree</strong></summary>
 
 ```text
-autofilter-bot/
-├── bot.py
-├── config.py
-├── database.py
-├── fsub.py
-├── indexer.py
-├── search.py
+AutoFilterBot-main/
+├── bot.py              # Entry point & client lifecycle
+├── config.py           # Environment parsing & clamped defaults
+├── database.py         # MongoDB client, indexing & O(1) stats
+├── fsub.py             # Force-subscribe cache & membership checks
+├── indexer.py          # Auto-indexer & historical indexing logic
+├── search.py           # LRU/singleflight cache, $text & regex fallback
 ├── handlers/
-│   ├── __init__.py
-│   ├── start.py
-│   ├── search.py
-│   ├── callbacks.py
-│   ├── admin.py
-│   └── panel.py
+│   ├── admin.py        # Admin commands & batched broadcast
+│   ├── callbacks.py    # Pagination, file delivery & panel callbacks
+│   ├── panel.py        # Interactive inline admin panel
+│   ├── search.py       # Keyword search & auto-clean TTL scheduler
+│   └── start.py        # /start and /help handlers
 ├── requirements.txt
 ├── Procfile
 ├── runtime.txt
 ├── Dockerfile
-├── .env.example
 ├── .gitignore
+├── CHANGELOG
+├── LICENSE
 └── README.md
 ```
 
-## 🩺 Troubleshooting
-
-| Problem | What to check |
-|---|---|
-| Bot does not start | Check `API_ID`, `API_HASH`, `BOT_TOKEN`, and Heroku logs |
-| MongoDB connection fails | Verify `DATABASE_URL`, Atlas network access, and database user permissions |
-| New channel posts are not indexed | Confirm the bot is an administrator, `CHANNEL_ID` is correct, and the worker is running |
-| Search returns no results | Confirm the file was indexed after the bot started; try a shorter keyword |
-| File cannot be delivered | Check that the source message still exists and is accessible, and that content protection does not block copying |
-| Old channel files are missing | They must be imported through a separate historical-data workflow |
-
-## 🔒 Security and responsible use
-
-- Keep bot tokens, API credentials, and database URIs private.
-- Never commit `.env` or session credentials.
-- Restrict admin access to your own Telegram user ID.
-- Give database users only the permissions they need.
-- Only index and distribute files that you own or are authorized to share.
-- Respect copyright, privacy, and Telegram's terms and content restrictions.
-
-## 🧪 Testing checklist
-
-- [ ] Bot starts successfully.
-- [ ] MongoDB connection succeeds.
-- [ ] Bot can receive a new post from the configured channel.
-- [ ] New file metadata appears in MongoDB.
-- [ ] Keyword search returns expected matches.
-- [ ] Pagination works for more than 10 matches.
-- [ ] Selecting a result copies the correct message.
-- [ ] Non-admin users cannot run admin commands.
-- [ ] Data remains available after a worker restart.
+</details>
 
 ---
 
+## 🩺 Troubleshooting
+
+| Issue | Resolution |
+|---|---|
+| **Bot does not start** | Verify `API_ID`, `API_HASH`, `BOT_TOKEN`, `DATABASE_URL`, and inspect `heroku logs --tail`. |
+| **MongoDB connection fails** | Check `DATABASE_URL`, Atlas IP/Network Access allowlist, and database user permissions. |
+| **Slow search right after deploy** | Check logs for `"Building background text index..."`. Once `"Background text index 'file_name_caption_text' is ready."` appears (and Atlas has sufficient disk quota), `$text` indexing takes over. |
+| **Search panel disappears** | Expected behavior when `SEARCH_PANEL_TTL` is active (default `300`s); delivered files remain in chat. Increase the value or set `0` to disable. |
+| **File cannot be delivered** | Inspect `heroku logs --tail`; confirm the bot is an admin in the source channel and `file_id` or `channel_id` + `message_id` is valid. |
+| **`/index` or `/reindex` skips old posts** | Historical scanning requires `SESSION_STRING`. In bot-only mode, only new uploads are auto-indexed. |
+
+---
+
+## 🔒 Security & Responsible Use
+
+- Keep bot tokens, API credentials, `SESSION_STRING`, and MongoDB URIs strictly private.
+- Restrict administrative controls to your own Telegram user ID (`ADMIN_ID`).
+- Only index and distribute files you are authorized to share.
+
 <div align="center">
 
-**AutoFilter Bot** · Built with Python, Telegram, and MongoDB
+<br/>
+
+<sub><strong>AutoFilter Bot</strong> · Engineered with Python, Pyrogram, and MongoDB</sub>
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:26A5E4,50:1E3A8A,100:0F172A&height=100&section=footer" width="100%" alt="Footer Wave" />
 
 </div>
