@@ -67,8 +67,23 @@ async def _safe_create_index(collection, keys, **kwargs):
         return None
 
 
+async def _poll_for_ready_text_index(max_checks: int = 15, interval: float = 20.0) -> bool:
+    """Poll MongoDB index metadata in case an index build continued server-side."""
+    for _ in range(max_checks):
+        await asyncio.sleep(interval)
+        try:
+            idx_info = await files_col.index_information()
+        except Exception:
+            continue
+        name, covers_file_name = _find_text_index(idx_info)
+        if name and covers_file_name:
+            return True
+    return False
+
+
 async def _ensure_text_search_index(old_text_index: str | None = None) -> None:
     global _text_index_ready
+    idx_client = None
     try:
         if old_text_index:
             try:
@@ -78,7 +93,15 @@ async def _ensure_text_search_index(old_text_index: str | None = None) -> None:
                 log.warning("Could not drop legacy text index '%s': %s", old_text_index, exc)
 
         log.info("Building background text index on files(file_name, caption)...")
-        await files_col.create_index(
+        idx_client = AsyncIOMotorClient(
+            config.DATABASE_URL,
+            maxPoolSize=2,
+            serverSelectionTimeoutMS=15000,
+            connectTimeoutMS=15000,
+            socketTimeoutMS=600000,
+        )
+        idx_col = idx_client["autofilter_bot"]["files"]
+        await idx_col.create_index(
             [("file_name", "text"), ("caption", "text")],
             default_language="none",
             language_override="__text_lang",
@@ -86,8 +109,26 @@ async def _ensure_text_search_index(old_text_index: str | None = None) -> None:
         )
         _text_index_ready = True
         log.info("Background text index 'file_name_caption_text' is ready.")
+    except asyncio.CancelledError:
+        raise
     except Exception as exc:
+        msg = str(exc).lower()
+        if any(token in msg for token in ("timed out", "timeout", "already in progress", "indexbuild")):
+            log.warning(
+                "Text index build is still running or timed out on socket (%s); checking server completion in background.",
+                exc,
+            )
+            if await _poll_for_ready_text_index():
+                _text_index_ready = True
+                log.info("Background text index 'file_name_caption_text' is ready.")
+                return
         log.warning("Background text index creation failed (continuing with regex fallback): %s", exc)
+    finally:
+        if idx_client is not None:
+            try:
+                idx_client.close()
+            except Exception:
+                pass
 
 
 def _find_text_index(index_info: dict) -> tuple[str | None, bool]:
