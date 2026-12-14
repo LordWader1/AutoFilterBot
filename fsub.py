@@ -4,6 +4,8 @@ Force-subscribe helpers.
 Channels are managed by the admin at runtime (see handlers/panel.py) and stored
 in MongoDB, so nothing needs to be hard-coded or redeployed.
 """
+import asyncio
+from collections import OrderedDict
 import logging
 import re
 import time
@@ -11,7 +13,7 @@ import time
 import config
 from database import get_fsub_channels, save_fsub_channel, delete_fsub_channel
 from pyrogram.enums import ChatMemberStatus, ChatType
-from pyrogram.errors import UserNotParticipant
+from pyrogram.errors import FloodWait, InputUserDeactivated, PeerIdInvalid, UserIsBlocked, UserNotParticipant
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 log = logging.getLogger(__name__)
@@ -19,6 +21,8 @@ log = logging.getLogger(__name__)
 NOT_JOINED = {ChatMemberStatus.LEFT, ChatMemberStatus.BANNED}
 ADMIN_STATUSES = {ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER}
 PENDING_TTL = 300  # seconds the admin has to send a channel after tapping "Add"
+_MEMBERSHIP_TTL = 90.0
+_MAX_MEMBERSHIP_CACHE = 20000
 
 BACK_TO_FSUB = InlineKeyboardMarkup(
     [[InlineKeyboardButton("⬅️ Force Sub menu", callback_data="adm#fsub")]]
@@ -26,6 +30,10 @@ BACK_TO_FSUB = InlineKeyboardMarkup(
 
 # admin user_id -> time when the "waiting for a channel" state expires
 _pending = {}
+
+# (chat_id, user_id) -> expiration timestamp for verified channel members
+_membership_cache: OrderedDict[tuple[int, int], float] = OrderedDict()
+_bot_id_cache: dict[int, int] = {}
 
 
 # ---------- admin "waiting for input" state ----------
@@ -68,24 +76,79 @@ def parse_reference(text):
 
 # ---------- membership checks (user side) ----------
 
-async def _is_member(client, chat_id, user_id):
-    try:
-        member = await client.get_chat_member(chat_id, user_id)
-    except UserNotParticipant:
+def _is_cached_member(chat_id: int, user_id: int) -> bool:
+    key = (chat_id, user_id)
+    expires = _membership_cache.get(key)
+    if expires is None:
         return False
-    return member.status not in NOT_JOINED
+    if time.monotonic() >= expires:
+        _membership_cache.pop(key, None)
+        return False
+    _membership_cache.move_to_end(key)
+    return True
 
 
-async def get_missing_channels(client, user_id):
+def _cache_member(chat_id: int, user_id: int) -> None:
+    key = (chat_id, user_id)
+    _membership_cache[key] = time.monotonic() + _MEMBERSHIP_TTL
+    _membership_cache.move_to_end(key)
+    if len(_membership_cache) > _MAX_MEMBERSHIP_CACHE:
+        _membership_cache.popitem(last=False)
+
+
+def _clear_channel_membership_cache(chat_id: int) -> None:
+    stale = [k for k in _membership_cache if k[0] == chat_id]
+    for k in stale:
+        _membership_cache.pop(k, None)
+
+
+async def _get_bot_id(client) -> int:
+    cid = id(client)
+    bot_id = _bot_id_cache.get(cid)
+    if bot_id is None:
+        me = await client.get_me()
+        bot_id = me.id
+        _bot_id_cache[cid] = bot_id
+    return bot_id
+
+
+async def _is_member(client, chat_id, user_id, force_refresh: bool = False):
+    if not force_refresh and _is_cached_member(chat_id, user_id):
+        return True
+
+    for attempt in range(2):
+        try:
+            member = await client.get_chat_member(chat_id, user_id)
+            is_joined = member.status not in NOT_JOINED
+            if is_joined:
+                _cache_member(chat_id, user_id)
+            else:
+                _membership_cache.pop((chat_id, user_id), None)
+            return is_joined
+        except UserNotParticipant:
+            _membership_cache.pop((chat_id, user_id), None)
+            return False
+        except FloodWait as exc:
+            if attempt == 0 and exc.value <= 10:
+                await asyncio.sleep(exc.value + 0.5)
+                continue
+            raise
+
+
+async def get_missing_channels(client, user_id, force_refresh: bool = False):
     """
     Return the force-sub channels the user has not joined.
     If a channel cannot be checked (e.g. the bot was removed from it), that
     channel is skipped and logged, so one broken channel can't lock everyone out.
     """
+    channels = await get_fsub_channels()
+    if not channels:
+        return []
+
     missing = []
-    for ch in await get_fsub_channels():
+    for ch in channels:
         try:
-            if not await _is_member(client, ch['chat_id'], user_id):
+            if not await _is_member(client, ch['chat_id'], user_id, force_refresh=force_refresh):
                 missing.append(ch)
         except Exception as e:
             log.warning("Force-sub check failed for %s: %s", ch.get('chat_id'), e)
@@ -118,21 +181,43 @@ async def require_subscription(client, user_id):
             rows.append([InlineKeyboardButton(f"📢 Join {title}", url=link)])
     rows.append([InlineKeyboardButton("✅ I've Joined", callback_data="fsubchk")])
 
-    await client.send_message(
-        user_id,
-        "🛑 **Access Denied!**\n\nJoin the channel(s) below to use this bot, then tap **I've Joined**.",
-        reply_markup=InlineKeyboardMarkup(rows),
-    )
+    try:
+        await client.send_message(
+            user_id,
+            "🛑 **Access Denied!**\n\nJoin the channel(s) below to use this bot, then tap **I've Joined**.",
+            reply_markup=InlineKeyboardMarkup(rows),
+        )
+    except (UserIsBlocked, InputUserDeactivated, PeerIdInvalid):
+        pass
+    except FloodWait as exc:
+        if exc.value <= 5:
+            await asyncio.sleep(exc.value + 0.5)
+            try:
+                await client.send_message(
+                    user_id,
+                    "🛑 **Access Denied!**\n\nJoin the channel(s) below to use this bot, then tap **I've Joined**.",
+                    reply_markup=InlineKeyboardMarkup(rows),
+                )
+            except Exception:
+                pass
+    except Exception as exc:
+        log.warning("Failed to send force-sub prompt to %s: %s", user_id, exc)
     return False
 
 
 async def recheck_subscription(client, query):
     """Handles the "I've Joined" button."""
-    missing = await get_missing_channels(client, query.from_user.id)
+    missing = await get_missing_channels(client, query.from_user.id, force_refresh=True)
     if missing:
-        return await query.answer("❌ You haven't joined all the required channels yet.", show_alert=True)
+        try:
+            return await query.answer("❌ You haven't joined all the required channels yet.", show_alert=True)
+        except Exception:
+            return
 
-    await query.answer("✅ Verified! You can use the bot now.")
+    try:
+        await query.answer("✅ Verified! You can use the bot now.")
+    except Exception:
+        pass
     try:
         await query.message.edit_text("✅ Thanks for joining! Send your search again.")
     except Exception:
@@ -159,8 +244,8 @@ async def add_channel(client, ref, added_by):
         return False, "❌ That is not a channel or supergroup."
 
     try:
-        me = await client.get_me()
-        member = await client.get_chat_member(chat.id, me.id)
+        bot_id = await _get_bot_id(client)
+        member = await client.get_chat_member(chat.id, bot_id)
         bot_is_admin = member.status in ADMIN_STATUSES
     except Exception as e:
         log.warning("Admin check failed for %s: %s", chat.id, e)
@@ -188,6 +273,7 @@ async def add_channel(client, ref, added_by):
         'invite_link': link,
         'added_by': added_by,
     })
+    _clear_channel_membership_cache(chat.id)
     return True, f"✅ **{chat.title}** is now a force-subscribe channel."
 
 
@@ -200,6 +286,7 @@ async def remove_channel(ref):
             hit = (ch.get('username') or '').lower() == ref[1:].lower()
         if hit:
             await delete_fsub_channel(ch['chat_id'])
+            _clear_channel_membership_cache(ch['chat_id'])
             return ch.get('title') or str(ch['chat_id'])
     return None
 
@@ -207,8 +294,8 @@ async def remove_channel(ref):
 async def diagnose_channel(client, ch):
     """Short status line for the admin's 'Check access' view."""
     try:
-        me = await client.get_me()
-        member = await client.get_chat_member(ch['chat_id'], me.id)
+        bot_id = await _get_bot_id(client)
+        member = await client.get_chat_member(ch['chat_id'], bot_id)
     except Exception as e:
         return f"❌ can't read this channel ({e.__class__.__name__})"
     if member.status in ADMIN_STATUSES:
