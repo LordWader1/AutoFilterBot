@@ -11,7 +11,8 @@ import re
 import time
 
 import config
-from database import get_fsub_channels, save_fsub_channel, delete_fsub_channel
+from database import get_fsub_channels, get_share_link, save_fsub_channel, delete_fsub_channel
+from delivery import deliver_file
 from pyrogram.enums import ChatMemberStatus, ChatType
 from pyrogram.errors import FloodWait, InputUserDeactivated, PeerIdInvalid, UserIsBlocked, UserNotParticipant
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -161,7 +162,7 @@ def _channel_link(ch):
     return ch.get('invite_link')
 
 
-async def require_subscription(client, user_id):
+async def require_subscription(client, user_id, retry_callback: str = "fsubchk"):
     """
     True if the user may continue. Otherwise sends the join prompt and returns False.
     Admins always pass so they can test the bot.
@@ -179,7 +180,7 @@ async def require_subscription(client, user_id):
         if link:
             title = (ch.get('title') or 'channel')[:30]
             rows.append([InlineKeyboardButton(f"📢 Join {title}", url=link)])
-    rows.append([InlineKeyboardButton("✅ I've Joined", callback_data="fsubchk")])
+    rows.append([InlineKeyboardButton("✅ I've Joined", callback_data=retry_callback)])
 
     try:
         await client.send_message(
@@ -207,6 +208,8 @@ async def require_subscription(client, user_id):
 
 async def recheck_subscription(client, query):
     """Handles the "I've Joined" button."""
+    if not query.from_user:
+        return
     missing = await get_missing_channels(client, query.from_user.id, force_refresh=True)
     if missing:
         try:
@@ -218,6 +221,34 @@ async def recheck_subscription(client, query):
         await query.answer("✅ Verified! You can use the bot now.")
     except Exception:
         pass
+
+    data = query.data or ""
+    if data.startswith("fsubchk#file#"):
+        token = data.split("#", 2)[2]
+        link_doc = await get_share_link(token)
+        if not link_doc:
+            try:
+                await query.message.edit_text("❌ This share link is invalid or has been revoked.")
+            except Exception:
+                pass
+            return
+        try:
+            await query.message.edit_text("✅ Verified! Sending your file...")
+        except Exception:
+            pass
+        status = await deliver_file(client, query.from_user.id, link_doc)
+        if status in ("deleted", "failed"):
+            try:
+                await query.message.reply("❌ Failed to deliver this file. Contact admin.")
+            except Exception:
+                pass
+        elif status == "flood_wait":
+            try:
+                await query.message.reply("⏳ High traffic right now. Please tap the link again in a few seconds.")
+            except Exception:
+                pass
+        return
+
     try:
         await query.message.edit_text("✅ Thanks for joining! Send your search again.")
     except Exception:
