@@ -104,6 +104,11 @@ flowchart TD
       Live indexing of new uploads, inline admin control panel, O(1) estimated stats, <code>/clearcache</code>, guarded <code>/reindex</code>, and batched <code>/broadcast</code>.
     </td>
   </tr>
+    <td colspan="2" valign="top">
+      <h3>🔗 Admin-Only Shareable File Links</h3>
+      Admins can forward/send any file directly to the bot or use <code>/link</code> (reply or message ID) to generate a random deep link (<code>?start=file_&lt;token&gt;</code>) accessible to anyone—without exposing all database files—and revoke it anytime via <code>/dellink</code> or the inline <b>Revoke Link</b> button.
+    </td>
+  </tr>
 </table>
 
 ---
@@ -285,6 +290,8 @@ Users must join configured channel(s) before searching, paging, or downloading (
 | `/stats` | Show O(1) estimated user/file counts and active search engine mode |
 | `/users` | Show estimated registered user count |
 | `/clearcache` | Flush in-memory search caches and stored query sessions |
+| `/link` *(or `/genlink`)* | Generate a shareable deep link (reply to a file, pass `<message_id>`, or forward a file directly) |
+| `/dellink <token_or_url>` | Revoke an active shareable file link |
 | `/index` | Index historical channel posts (requires `SESSION_STRING`) |
 | `/reindex confirm` | Drop and re-index channel history (requires `SESSION_STRING` + `confirm`) |
 | `/broadcast` *(reply to message)* | Broadcast the replied message to registered users in batches |
@@ -300,16 +307,17 @@ Users must join configured channel(s) before searching, paging, or downloading (
 AutoFilterBot-main/
 ├── bot.py              # Entry point & client lifecycle
 ├── config.py           # Environment parsing & clamped defaults
-├── database.py         # MongoDB client, indexing & O(1) stats
+├── database.py         # MongoDB client, indexing, share links & O(1) stats
+├── delivery.py         # 3-layer resilient file delivery pipeline
 ├── fsub.py             # Force-subscribe cache & membership checks
 ├── indexer.py          # Auto-indexer & historical indexing logic
 ├── search.py           # LRU/singleflight cache, $text & regex fallback
 ├── handlers/
 │   ├── admin.py        # Admin commands & batched broadcast
 │   ├── callbacks.py    # Pagination, file delivery & panel callbacks
-│   ├── panel.py        # Interactive inline admin panel
+│   ├── panel.py        # Interactive inline admin panel & link revocation
 │   ├── search.py       # Keyword search & auto-clean TTL scheduler
-│   └── start.py        # /start and /help handlers
+│   └── start.py        # /start, share-link delivery & /help handlers
 ├── requirements.txt
 ├── Procfile
 ├── runtime.txt
