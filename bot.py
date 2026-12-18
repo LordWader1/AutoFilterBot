@@ -33,6 +33,8 @@ async def set_command_menu(app: Client) -> None:
             BotCommand("stats", "Bot statistics"),
             BotCommand("users", "Total registered users"),
             BotCommand("clearcache", "Clear search caches"),
+            BotCommand("link", "Generate a shareable file link"),
+            BotCommand("dellink", "Revoke a shareable file link"),
             BotCommand("broadcast", "Broadcast the replied message"),
         ]
         await app.set_bot_commands(user_cmds)
