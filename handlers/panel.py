@@ -3,7 +3,7 @@ from pyrogram.errors import MessageNotModified
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 import config
-from database import total_users, total_files, get_fsub_channels
+from database import delete_share_link, get_fsub_channels, total_files, total_users
 from fsub import (
     add_channel,
     clear_pending,
@@ -215,6 +215,15 @@ async def admin_callbacks(client: Client, query):
 
     elif action == "close":
         await _show(query, "🛠 Admin panel closed. Send /panel to open it again.")
+
+    elif action == "revlink" and arg:
+        revoked = await delete_share_link(arg)
+        text = (
+            "🗑 **Shareable link revoked.**\n\nThis link is now disabled."
+            if revoked
+            else "ℹ️ This shareable link was already revoked."
+        )
+        await _show(query, text)
 
 
 @Client.on_callback_query(filters.regex(r"^adm#") & ~admin_only)
