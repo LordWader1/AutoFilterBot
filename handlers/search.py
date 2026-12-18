@@ -27,7 +27,8 @@ log = logging.getLogger(__name__)
 
 BOT_COMMANDS = [
     "start", "help", "stats", "users", "index", "reindex", "clearcache",
-    "broadcast", "panel", "admin", "fsub", "addfsub", "delfsub", "cancel",
+    "link", "genlink", "dellink", "broadcast", "panel", "admin",
+    "fsub", "addfsub", "delfsub", "cancel",
 ]
 
 _SEARCH_COOLDOWN = 1.5
