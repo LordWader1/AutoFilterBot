@@ -1,6 +1,8 @@
 import asyncio
 from collections import OrderedDict
+import datetime
 import logging
+import secrets
 import time
 
 from bson import ObjectId
@@ -26,6 +28,7 @@ files_col = db["files"]
 users_col = db["users"]
 queries_col = db["queries"]
 fsub_col = db["fsub_channels"]
+share_links_col = db["share_links"]
 
 # Text search availability flag (updated at startup or when background index finishes)
 _text_index_ready = False
@@ -39,6 +42,11 @@ _known_users: OrderedDict[int, None] = OrderedDict()
 _FSUB_CACHE_TTL = 60.0
 _fsub_cache = None
 _fsub_cache_expires = 0.0
+
+# Bounded TTL cache for viral admin-shared file links
+_SHARE_CACHE_TTL = 120.0
+_MAX_SHARE_CACHE = 500
+_share_cache: OrderedDict[str, tuple[dict, float]] = OrderedDict()
 
 
 def is_text_search_ready() -> bool:
@@ -227,7 +235,7 @@ async def total_files() -> int:
         return await files_col.count_documents({})
 
 
-async def save_file(message) -> bool:
+def extract_media_doc(message) -> dict | None:
     media = (
         message.document
         or message.video
@@ -236,7 +244,7 @@ async def save_file(message) -> bool:
         or message.photo
     )
     if not media:
-        return False
+        return None
 
     if message.photo:
         media = message.photo[-1] if isinstance(message.photo, list) else message.photo
@@ -249,7 +257,7 @@ async def save_file(message) -> bool:
     file_size = getattr(media, "file_size", 0) or 0
     caption = message.caption or ""
 
-    doc = {
+    return {
         "message_id": message.id,
         "channel_id": message.chat.id,
         "file_name": file_name,
@@ -259,20 +267,75 @@ async def save_file(message) -> bool:
         "file_size": file_size,
     }
 
+
+async def save_file(message) -> bool:
+    doc = extract_media_doc(message)
+    if not doc:
+        return False
+
     try:
         await files_col.update_one(
-            {"channel_id": message.chat.id, "message_id": message.id},
+            {"channel_id": doc["channel_id"], "message_id": doc["message_id"]},
             {"$set": doc},
             upsert=True,
         )
     except DuplicateKeyError:
         # Fallback when legacy unique index exists on message_id alone
         await files_col.update_one(
-            {"message_id": message.id},
+            {"message_id": doc["message_id"]},
             {"$set": doc},
             upsert=True,
         )
     return True
+
+
+def _cache_share_doc(token: str, doc: dict) -> None:
+    _share_cache[token] = (doc, time.monotonic() + _SHARE_CACHE_TTL)
+    _share_cache.move_to_end(token)
+    if len(_share_cache) > _MAX_SHARE_CACHE:
+        _share_cache.popitem(last=False)
+
+
+async def create_share_link(file_doc: dict, created_by: int) -> str:
+    token = secrets.token_urlsafe(9)
+    link_doc = {
+        "_id": token,
+        "file_id": file_doc.get("file_id"),
+        "file_type": file_doc.get("file_type") or "",
+        "file_name": file_doc.get("file_name") or f"File_{file_doc.get('message_id', '')}",
+        "file_size": file_doc.get("file_size", 0) or 0,
+        "caption": file_doc.get("caption") or "",
+        "channel_id": file_doc.get("channel_id"),
+        "message_id": file_doc.get("message_id"),
+        "created_by": created_by,
+        "created_at": datetime.datetime.now(datetime.timezone.utc),
+    }
+    await share_links_col.insert_one(link_doc)
+    _cache_share_doc(token, link_doc)
+    return token
+
+
+async def get_share_link(token: str) -> dict | None:
+    if not token or len(token) > 64:
+        return None
+    cached = _share_cache.get(token)
+    if cached is not None:
+        doc, expires_at = cached
+        if time.monotonic() < expires_at:
+            _share_cache.move_to_end(token)
+            return doc
+        _share_cache.pop(token, None)
+
+    doc = await share_links_col.find_one({"_id": token})
+    if doc:
+        _cache_share_doc(token, doc)
+    return doc
+
+
+async def delete_share_link(token: str) -> bool:
+    _share_cache.pop(token, None)
+    res = await share_links_col.delete_one({"_id": token})
+    return bool(res.deleted_count)
 
 
 async def get_file_by_id(raw_id, id_kind: str = "id"):
