@@ -75,8 +75,8 @@ async def handle_search(client: Client, message: Message):
         return await handle_channel_input(client, message)
 
     query = message.text.strip()
-    if len(query) < 2 or not normalize_words(query):
-        return await message.reply("❌ Search query must be at least 2 characters long.")
+    if len(query) < 2 or not normalize_words(query) or not any(ch.isalnum() for ch in query):
+        return await message.reply("❌ Search query must contain at least 2 characters with letters or numbers.")
 
     if user_id != config.ADMIN_ID and not _check_rate_limit(user_id):
         return await message.reply("⏳ Please wait a moment before sending another search.", quote=True)
