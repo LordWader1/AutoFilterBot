@@ -52,7 +52,7 @@ flowchart TD
     A["💬 User sends a keyword"] --> B["🛡️ Rate-Limit & Force-Sub Cache Check"]
     B --> C{"⚡ In-Memory LRU / Singleflight Cache"}
     C -->|Cache Hit| E["📄 Paginated Inline Results"]
-    C -->|Cache Miss| D["🍃 MongoDB $text Search<br/>(with guarded regex fallback)"]
+    C -->|Cache Miss| D["🍃 MongoDB $text Search<br/>(newest first, guarded regex fallback)"]
     D --> E
     E --> F["👆 User taps a file"]
     F --> G["📦 Resilient Delivery Pipeline<br/>1. send_cached_media (file_id)<br/>2. Pyrogram copy_message<br/>3. Bot API copyMessage"]
@@ -66,8 +66,8 @@ flowchart TD
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>🔍 High-Scale Search</h3>
-      MongoDB <code>$text</code> search across <code>file_name</code> and <code>caption</code> (built in the background without blocking startup) with a concurrency-limited escaped regex fallback.
+      <h3>🔍 High-Scale Search (Newest First)</h3>
+      MongoDB <code>$text</code> search across <code>file_name</code> and <code>caption</code> (built in the background without blocking startup), ordered <b>newest files first</b> (<code>message_id: -1</code>) with a concurrency-limited reverse-scan regex fallback.
     </td>
     <td width="50%" valign="top">
       <h3>⚡ Caching & Singleflight</h3>
@@ -104,6 +104,7 @@ flowchart TD
       Live indexing of new uploads, inline admin control panel, O(1) estimated stats, <code>/clearcache</code>, guarded <code>/reindex</code>, and batched <code>/broadcast</code>.
     </td>
   </tr>
+  <tr>
     <td colspan="2" valign="top">
       <h3>🔗 Admin-Only Shareable File Links</h3>
       Admins can forward/send any file directly to the bot or use <code>/link</code> (reply or message ID) to generate a random deep link (<code>?start=file_&lt;token&gt;</code>) accessible to anyone—without exposing all database files—and revoke it anytime via <code>/dellink</code> or the inline <b>Revoke Link</b> button.
@@ -120,8 +121,8 @@ flowchart TD
     <td width="58%" valign="top">
       <h4>How Users Interact</h4>
       <ol>
-        <li>Open the bot and send <kbd>/start</kbd>.</li>
-        <li>Send any search term (e.g., <code>Avengers Endgame</code>).</li>
+        <li>Open the bot and send <kbd>/start</kbd> (or open an admin share link <code>?start=file_&lt;token&gt;</code>).</li>
+        <li>Send any keyword with letters or numbers (e.g., <code>Avengers Endgame</code>); newest uploads appear first.</li>
         <li>Browse results using <kbd>⬅️ Prev</kbd> / <kbd>Next ➡️</kbd>.</li>
         <li>Tap a file to receive it immediately in private chat.</li>
         <li>After <code>SEARCH_PANEL_TTL</code> (default 5 min), the search panel auto-cleans while received files stay.</li>
@@ -210,7 +211,7 @@ LOG_LEVEL=INFO
 This repository runs as a continuous `worker` dyno (`Procfile`: `worker: python bot.py`).
 
 ### Option A: One-Click Deploy to Heroku
-Click the button below to deploy directly (make sure `app.json` is in the repository root and enable the `worker` dyno under **Resources** after deploying):
+Click the button below to deploy directly (if your fork includes an `app.json` manifest; otherwise use **Option B** via Heroku CLI), then enable the `worker` dyno under **Resources**:
 
 <p align="left">
   <a href="https://heroku.com/deploy?template=https://github.com/LordWader1/AutoFilterBot">
@@ -261,10 +262,11 @@ heroku logs --tail -a YOUR-APP-NAME
 > - **Zero-downtime indexing:** On startup, the bot checks for `file_name_caption_text`. If missing or using a legacy `caption`-only index, it builds the updated index in the background without blocking startup and serves queries via the guarded regex fallback until ready.
 
 ### 📢 Force Subscribe
-Users must join configured channel(s) before searching, paging, or downloading (admins bypass this check). Manage channels live without redeploying:
+Users must join configured channel(s) before searching, paging, or opening shared file links (admins bypass this check). Manage channels live without redeploying:
 1. Add the bot as an **Admin** in the target channel (enable *Invite Users via Link* for private channels).
 2. Send <kbd>/panel</kbd> → **📢 Force Subscribe** → **➕ Add channel**, or run `/addfsub @channelname`.
 3. Tap **🔍 Check access** to verify permissions.
+<sub>When a user joins after opening a share link and taps <b>✅ I've Joined</b>, the bot verifies membership and sends the shared file automatically.</sub>
 
 ---
 
@@ -290,7 +292,7 @@ Users must join configured channel(s) before searching, paging, or downloading (
 | `/stats` | Show O(1) estimated user/file counts and active search engine mode |
 | `/users` | Show estimated registered user count |
 | `/clearcache` | Flush in-memory search caches and stored query sessions |
-| `/link` *(or `/genlink`)* | Generate a shareable deep link (reply to a file, pass `<message_id>`, or forward a file directly) |
+| `/link` *(or `/genlink`)* | Generate a shareable deep link (forward/send a file directly, reply to media, or pass `<message_id>` / `t.me` post link) |
 | `/dellink <token_or_url>` | Revoke an active shareable file link |
 | `/index` | Index historical channel posts (requires `SESSION_STRING`) |
 | `/reindex confirm` | Drop and re-index channel history (requires `SESSION_STRING` + `confirm`) |
@@ -313,7 +315,7 @@ AutoFilterBot-main/
 ├── indexer.py          # Auto-indexer & historical indexing logic
 ├── search.py           # LRU/singleflight cache, $text & regex fallback
 ├── handlers/
-│   ├── admin.py        # Admin commands & batched broadcast
+│   ├── admin.py        # Admin commands, share-link generator & broadcast
 │   ├── callbacks.py    # Pagination, file delivery & panel callbacks
 │   ├── panel.py        # Interactive inline admin panel & link revocation
 │   ├── search.py       # Keyword search & auto-clean TTL scheduler
