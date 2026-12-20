@@ -103,28 +103,34 @@ async def _run_text_search(words: list[str], fetch_limit: int) -> list[dict] | N
         return []
 
     text_expr = " ".join(clean_terms)
+    text_timeout_ms = min(config.SEARCH_TIMEOUT_MS, 2500)
     try:
         cursor = (
             files_col.find({"$text": {"$search": text_expr}}, _PROJECTION)
+            .sort([("message_id", -1)])
             .limit(fetch_limit)
-            .max_time_ms(config.SEARCH_TIMEOUT_MS)
+            .max_time_ms(text_timeout_ms)
         )
         return await cursor.to_list(length=fetch_limit)
     except ExecutionTimeout as exc:
-        log.warning("MongoDB $text search timed out for '%s': %s", text_expr, exc)
-        raise SearchTimeoutError("Search timed out.") from exc
+        log.warning("MongoDB $text search timed out for '%s'; falling back to reverse index scan: %s", text_expr, exc)
+        return None
     except OperationFailure as exc:
+        msg = str(exc).lower()
+        if "sort" in msg or "memory limit" in msg:
+            log.warning("MongoDB $text sort hit memory limit for '%s'; falling back to reverse index scan.", text_expr)
+            return None
         # e.g., text index missing or dropped externally
         log.warning("MongoDB $text search unavailable (%s); falling back to regex.", exc)
         set_text_search_ready(False)
         return None
 
 
-async def _run_regex_search(words: list[str], fetch_limit: int) -> list[dict]:
+async def _run_regex_search(words: list[str], fetch_limit: int, allow_load_shed: bool = True) -> list[dict]:
     global _regex_waiters
 
-    # If fast $text index is already live and regex queue is saturated, shed load gracefully
-    if is_text_search_ready() and _regex_waiters >= 4:
+    # If fast $text index already checked and regex queue is saturated, shed load gracefully
+    if allow_load_shed and is_text_search_ready() and _regex_waiters >= 4:
         return []
 
     if _regex_waiters >= 12:
@@ -148,6 +154,7 @@ async def _run_regex_search(words: list[str], fetch_limit: int) -> list[dict]:
         acquired = True
         cursor = (
             files_col.find(db_query, _PROJECTION)
+            .sort([("message_id", -1)])
             .limit(fetch_limit)
             .max_time_ms(config.SEARCH_TIMEOUT_MS)
         )
@@ -166,13 +173,22 @@ async def _run_regex_search(words: list[str], fetch_limit: int) -> list[dict]:
 async def _execute_search(words: list[str]) -> tuple[list[dict], bool]:
     limit = config.MAX_SEARCH_RESULTS
     fetch_limit = limit + 1
+    text_fallback_only = False
 
     if is_text_search_ready():
         docs = await _run_text_search(words, fetch_limit)
         if docs is not None and len(docs) > 0:
             return docs[:limit], len(docs) > limit
+        text_fallback_only = docs is None
+        if docs is not None and len(docs) == 0:
+            # $text already found 0 matches; run regex bonus check but don't fail user on timeout/load
+            try:
+                docs = await _run_regex_search(words, fetch_limit, allow_load_shed=True)
+            except (SearchBusyError, SearchTimeoutError):
+                return [], False
+            return docs[:limit], len(docs) > limit
 
-    docs = await _run_regex_search(words, fetch_limit)
+    docs = await _run_regex_search(words, fetch_limit, allow_load_shed=not text_fallback_only)
     return docs[:limit], len(docs) > limit
 
 
@@ -380,6 +396,7 @@ def build_search_view(
     rows: list[list[tuple[str, str]]] = []
     for file_doc in page_items:
         raw_name = str(file_doc.get("file_name") or f"File {file_doc.get('message_id', '')}")
+        raw_name = " ".join(raw_name.split())
         size = format_size(file_doc.get("file_size", 0))
         prefix = f"[{size}] "
         max_name_len = max(20, 62 - len(prefix))
