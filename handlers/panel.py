@@ -159,7 +159,10 @@ async def _show(query, text, markup=None):
 
 @Client.on_callback_query(filters.regex(r"^adm#") & admin_only)
 async def admin_callbacks(client: Client, query):
-    await query.answer()
+    try:
+        await query.answer()
+    except Exception:
+        pass
 
     parts = query.data.split("#")
     action = parts[1]
@@ -185,7 +188,11 @@ async def admin_callbacks(client: Client, query):
         await _show(query, text, markup)
 
     elif action == "fsub_del" and arg:
-        title = await remove_channel(int(arg))
+        try:
+            chat_id = int(arg)
+        except ValueError:
+            return
+        title = await remove_channel(chat_id)
         notice = f"✅ Removed **{title}**." if title else "❌ That channel was already removed."
         text, markup = await fsub_view(notice)
         await _show(query, text, markup)
@@ -228,4 +235,7 @@ async def admin_callbacks(client: Client, query):
 
 @Client.on_callback_query(filters.regex(r"^adm#") & ~admin_only)
 async def admin_callbacks_denied(client: Client, query):
-    await query.answer("🔒 Admins only.", show_alert=True)
+    try:
+        await query.answer("🔒 Admins only.", show_alert=True)
+    except Exception:
+        pass
