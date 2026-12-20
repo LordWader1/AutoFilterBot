@@ -121,7 +121,10 @@ async def _ensure_text_search_index(old_text_index: str | None = None) -> None:
         raise
     except Exception as exc:
         msg = str(exc).lower()
-        if any(token in msg for token in ("timed out", "timeout", "already in progress", "indexbuild")):
+        if any(
+            token in msg
+            for token in ("timed out", "timeout", "already in progress", "already being built", "equivalent index", "indexbuild")
+        ):
             log.warning(
                 "Text index build is still running or timed out on socket (%s); checking server completion in background.",
                 exc,
