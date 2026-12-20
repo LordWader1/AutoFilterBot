@@ -54,7 +54,7 @@ async def _get_bot_username(client: Client) -> str:
 
 def _parse_link_lookup(arg: str) -> tuple[int | None, int | None]:
     """Parse a message_id or t.me post link into (channel_id, message_id)."""
-    text = (arg or "").strip()
+    text = (arg or "").strip().split("?", 1)[0]
     if re.fullmatch(r"\d+", text):
         return (config.CHANNEL_ID or None), int(text)
 
